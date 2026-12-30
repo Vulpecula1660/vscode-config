@@ -1,5 +1,7 @@
 # 全新 WSL 開發環境設定
 
+適用 WSL 2 與 Ubuntu 24.04。git、curl 等 Ubuntu 映像已經提供的東西直接沿用，不另外安裝。
+
 ## 1. 安裝 WSL 與 Ubuntu
 
 以系統管理員身分開啟 PowerShell：
@@ -10,11 +12,11 @@ wsl --install -d Ubuntu-24.04
 
 明確指定 `Ubuntu-24.04`，不要用 `-d Ubuntu`：後者會隨時間指向最新的 LTS（可用 `wsl --list --online` 查看），本文件的版本說明以 24.04 為準。
 
-若要求重新開機，重開後啟動 Ubuntu 並依畫面建立 Linux 使用者名稱與密碼。接著回到 PowerShell：
+若要求重新開機，重開後啟動 Ubuntu 並依畫面建立 Linux 使用者名稱與密碼。接著回到 PowerShell，更新 WSL 並確認 Ubuntu-24.04 的 `VERSION` 是 2：
 
 ```powershell
 wsl --update
-wsl --list --verbose          # 確認 Ubuntu-24.04 的 VERSION 是 2
+wsl --list --verbose
 ```
 
 ## 2. 更新 Ubuntu 並安裝基礎工具
@@ -24,19 +26,11 @@ wsl --list --verbose          # 確認 Ubuntu-24.04 的 VERSION 是 2
 ```bash
 sudo apt update
 sudo apt upgrade -y
-sudo apt install -y \
-  build-essential \
-  procps \
-  curl \
-  file \
-  git \
-  zsh \
-  ca-certificates \
-  locales \
-  unzip \
-  keychain
-sudo apt autoremove -y
+sudo apt install -y build-essential zsh keychain
 ```
+
+- `build-essential`：Homebrew 需要的編譯工具。
+- `keychain`：讓所有 shell 共用同一個 ssh-agent，passphrase 不用重複輸入。
 
 建立空的 `.zshrc` 避免首次啟動 zsh 進入設定精靈，再把預設 shell 改為 zsh：
 
@@ -46,11 +40,13 @@ chsh -s "$(command -v zsh)"
 exec zsh
 ```
 
-`chsh` 會要求輸入 Linux 使用者密碼；因 PAM 設定失敗時改用 `sudo chsh -s "$(command -v zsh)" "$USER"`。確認結果：
+`chsh` 會要求輸入 Linux 使用者密碼；因 PAM 設定失敗時改用 `sudo chsh -s "$(command -v zsh)" "$USER"`。
+
+確認目前與預設的 shell 都是 zsh：
 
 ```bash
-ps -p $$ -o comm=                      # 目前 shell
-getent passwd "$USER" | cut -d: -f7    # 預設 shell
+ps -p $$ -o comm=
+getent passwd "$USER" | cut -d: -f7
 ```
 
 ## 3. 安裝 Homebrew
@@ -60,23 +56,15 @@ NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Ho
 eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
 ```
 
+最後提示的 shell 設定可以略過，第 6 節已包含。
+
 ## 4. 安裝常用工具
 
 ```bash
-brew install -y \
-  wget \
-  tree \
-  htop \
-  jq \
-  fzf \
-  ripgrep \
-  fd \
-  bat \
-  eza \
-  zoxide \
-  starship \
-  gh
+brew install -y gh glab jq starship
 ```
+
+不使用 GitLab 時可以拿掉 `glab`。
 
 ## 5. 安裝 zsh 外掛
 
@@ -84,93 +72,69 @@ brew install -y \
 brew install -y \
   zsh-autosuggestions \
   zsh-syntax-highlighting \
-  zsh-completions \
   zsh-history-substring-search
 ```
 
+之後用 `brew upgrade` 一次更新所有 Homebrew 套件，用 `sudo apt update && sudo apt upgrade` 更新 Ubuntu 套件。
+
 ## 6. 設定 `.zshrc`
 
-全新環境可直接貼上以下命令，一次寫入 `~/.zshrc`：
+直接貼上，會覆蓋現有的 `~/.zshenv` 與 `~/.zshrc`。`.zshenv` 那行是關掉 Ubuntu 在 `/etc/zsh/zshrc` 預先執行的 `compinit`，避免重複執行拖慢啟動：
 
 ```bash
+echo 'skip_global_compinit=1' > ~/.zshenv
+
 cat > ~/.zshrc <<'EOF'
 # Homebrew
 eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
 
-# PATH（uv tool install、pipx 放 ~/.local/bin；go install 放 ~/go/bin）
+# uv 的工具在 ~/.local/bin；go install 的在 ~/go/bin
 export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
 
-# Editor
-export EDITOR="${EDITOR:-vim}"
-export VISUAL="$EDITOR"
+# 讓貼上的指令可以帶 # 註解
+setopt INTERACTIVE_COMMENTS
 
-# History
+# History（Ubuntu 沒有預設的 HISTFILE，不設就不會保存）
 HISTFILE="$HOME/.zsh_history"
 HISTSIZE=100000
 SAVEHIST=100000
-setopt SHARE_HISTORY
-setopt HIST_IGNORE_ALL_DUPS
-setopt HIST_IGNORE_SPACE
+setopt SHARE_HISTORY HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE
 
 # Completion
-fpath=("$HOMEBREW_PREFIX/share/zsh-completions" $fpath)
-autoload -Uz compinit
-compinit
-
-# Completion 行為
-zmodload -i zsh/complist
-setopt AUTO_MENU              # 連按第二次 Tab 進入選單
-setopt COMPLETE_IN_WORD       # 游標在字中間也能補
-setopt ALWAYS_TO_END
-unsetopt MENU_COMPLETE        # 不要自動選中第一個
-eval "$(dircolors -b)"
+autoload -Uz compinit && compinit
+setopt COMPLETE_IN_WORD ALWAYS_TO_END
 zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{[:lower:][:upper:]}={[:upper:][:lower:]}' 'r:|=*' 'l:|=* r:|=*'
 zstyle ':completion:*' special-dirs true
-zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
-zstyle ':completion:*' use-cache yes
-zstyle ':completion:*' cache-path "$HOME/.cache/zsh/compcache"
-zstyle ':completion:*:cd:*' tag-order local-directories directory-stack path-directories
+zstyle ':completion:*' list-colors ''
 
-# SSH agent
+# SSH agent（金鑰於第 10 節建立）
 if [[ -f "$HOME/.ssh/id_ed25519" ]]; then
   eval "$(keychain --eval --quiet id_ed25519)"
 fi
 
-# Plugins
-ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=8"
-source "$HOMEBREW_PREFIX/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
-
-# Tool integrations
-source <(fzf --zsh)
-eval "$(zoxide init zsh)"
+# Prompt
 eval "$(starship init zsh)"
 
-# Node（fnm 於第 11 節安裝，--use-on-cd 會依 .nvmrc / .node-version 自動切換）
-if command -v fnm >/dev/null; then
-  eval "$(fnm env --use-on-cd --shell zsh)"
-fi
+# Aliases
+alias ls='ls --color=auto'
+alias ll='ls -lh'
+alias la='ls -lah'
 
-# Aliases（可依喜好增減）
-alias ls='eza --group-directories-first'
-alias ll='eza -lh --git --group-directories-first'
-alias la='eza -lah --git --group-directories-first'
-alias cat='bat --paging=never'
-
-# history-substring-search 必須載入在 syntax-highlighting 之後
+# Plugins（history-substring-search 必須在 syntax-highlighting 之後）
+source "$HOMEBREW_PREFIX/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
 source "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
 source "$HOMEBREW_PREFIX/share/zsh-history-substring-search/zsh-history-substring-search.zsh"
 bindkey '^[[A' history-substring-search-up
 bindkey '^[[B' history-substring-search-down
-# 部分終端在 application mode 送出的是 ^[OA / ^[OB，一併綁定
 bindkey '^[OA' history-substring-search-up
 bindkey '^[OB' history-substring-search-down
 EOF
+
+exec zsh
 ```
 
-重新載入：`exec zsh`
-
-若 `compinit` 回報 completion 目錄權限不安全，用 `autoload -Uz compaudit; compaudit` 列出目錄，確認由自己或 root 擁有後，只對這些目錄執行 `chmod go-w <目錄>`，不要遞迴修改整個 Homebrew prefix。之後新工具的 completion 沒出現時，用 `rm -f ~/.zcompdump && exec zsh` 重建快取。
+若出現 `insecure directories`，用 `autoload -Uz compaudit; compaudit` 列出目錄，確認由自己或 root 擁有後，只對這些目錄執行 `chmod go-w <目錄>`。之後新工具的補全沒出現時，用 `rm -f ~/.zcompdump && exec zsh` 重建快取。
 
 ## 7. 設定 Starship
 
@@ -184,7 +148,7 @@ exec zsh
 
 ## 8. 安裝 Nerd Font
 
-Starship 與 eza 的圖示需要 Nerd Font。字型只裝在 Windows 端：WSL 的畫面由 Windows Terminal 繪製，WSL 內不需要安裝字型。
+字型只裝在 Windows 端：WSL 的畫面由 Windows Terminal 繪製，WSL 內不需要安裝字型。
 
 1. 下載 [Meslo.zip](https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Meslo.zip)，想換其他字型可到 <https://www.nerdfonts.com/font-downloads> 預覽挑選。
 2. 解壓縮後全選 `.ttf` → 右鍵 →「安裝」。
@@ -213,18 +177,20 @@ git config --global push.autoSetupRemote true
 git config --global core.editor "code --wait"
 ```
 
-## 10. 設定 SSH Key 與 GitHub
+`code` 指令來自 Windows 端的 VS Code，需要先在 Windows 安裝 VS Code 與 WSL 擴充功能。
+
+## 10. 設定 SSH Key、GitHub 與 GitLab
+
+存放路徑直接 Enter 使用預設的 `~/.ssh/id_ed25519`，並設定 passphrase：
 
 ```bash
 ssh-keygen -t ed25519 -C "你的信箱"
 eval "$(keychain --eval --quiet id_ed25519)"
 ```
 
-存放路徑直接 Enter 使用預設的 `~/.ssh/id_ed25519`。設了 passphrase 後，keychain 每次重開 WSL 只會問一次，之後所有 shell 共用同一個 agent（第 6 節的 `.zshrc` 已含此設定）。
+第 6 節的 `.zshrc` 已包含 keychain，之後每次重開 WSL 只會問一次 passphrase。
 
 ### 登入 GitHub 並上傳公鑰
-
-用 GitHub CLI 登入，可一併上傳公鑰：
 
 ```bash
 gh auth login
@@ -238,15 +204,32 @@ gh auth login
 clip.exe < ~/.ssh/id_ed25519.pub
 ```
 
-不要用 `cat` 顯示後再用滑鼠複製：第 6 節把 `cat` 設成 `bat` 的別名，輸出會帶行號與框線。要在終端機顯示時用 `command cat ~/.ssh/id_ed25519.pub`。
-
-### 測試連線
+測試連線：
 
 ```bash
 ssh -T git@github.com
 ```
 
-第一次會詢問是否信任 GitHub 的 host key，輸入 `yes`。出現 `Hi <使用者名稱>! You've successfully authenticated...` 即成功，後面接著斷線是正常的（GitHub 不提供 shell）。之後 clone 要用 SSH 網址 `git@github.com:owner/repo.git` 才會走這把金鑰。
+首次連線核對 [GitHub 的指紋](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints) 後輸入 `yes`。出現 `Hi <使用者名稱>!` 即成功，後面接著斷線是正常的（GitHub 不提供 shell）。之後 clone 要用 SSH 網址 `git@github.com:owner/repo.git` 才會走這把金鑰。
+
+### 公司自架的 GitLab（選用）
+
+以下的 `gitlab.example.com` 都換成公司的網址。登入時選 `Token`，依畫面上的連結建立 Personal Access Token 再貼上，Git 協定選 `SSH`：
+
+```bash
+glab auth login --hostname gitlab.example.com
+```
+
+沿用上面產生的 SSH key，把公鑰上傳到 GitLab 後測試連線：
+
+```bash
+GITLAB_HOST=gitlab.example.com glab ssh-key add ~/.ssh/id_ed25519.pub --title "WSL"
+ssh -T git@gitlab.example.com
+```
+
+首次連線核對 `https://gitlab.example.com/help/instance_configuration` 上的指紋後輸入 `yes`，出現 `Welcome to GitLab, @<使用者名稱>!` 即成功。
+
+如果 clone 網址是 `ssh://git@gitlab.example.com:2222/...` 這種帶連接埠的格式，測試時要加上 `-p 2222`。
 
 ### 用 SSH Key 簽署 commit（選用）
 
@@ -271,31 +254,96 @@ gh ssh-key add ~/.ssh/id_ed25519.pub --type signing --title "WSL signing key"
 ## 11. 安裝程式語言
 
 ```bash
-brew install -y fnm go uv
+brew install -y go uv
 ```
 
-不要對同一套 runtime 混用兩種安裝來源。
+### Go
+
+Homebrew 的 `go` 一直是最新版，不需要額外設定。
 
 ### Node
 
+以下兩種方式**擇一**，不要同時安裝，否則 `node` 指向哪一個取決於 PATH 順序。
+
+| | 方式 A：Homebrew | 方式 B：fnm |
+|---|---|---|
+| 適合 | 所有專案用同一個版本 | 不同專案需要不同版本 |
+| 切換版本 | 不方便 | 進入目錄時依 `.nvmrc` / `.node-version` 自動切換 |
+| 更新 | 跟著 `brew upgrade` | 自行執行 `fnm install` |
+
+#### 方式 A：Homebrew
+
 ```bash
-exec zsh
-fnm install --lts
-fnm use lts-latest
-fnm default lts-latest
+brew install -y node
 node --version
 ```
 
-需要 pnpm 時執行 `npm install -g pnpm`。
+Homebrew 的 `node` 目前是 26，也就是現在的 LTS。Node 27 預計 2027 年 4 月發布、10 月才成為 LTS，屆時 `brew upgrade` 會直接升到 27。想留在 LTS，就在 Homebrew 推出 27 後改裝 `node@26`。帶版本號的 formula 不會自動加入 PATH，要再 link 一次：
+
+```bash
+brew uninstall node
+brew install -y node@26
+brew link --force --overwrite node@26
+```
+
+#### 方式 B：fnm
+
+安裝 fnm，並把設定加到 `.zshrc` 最後（只需執行一次）：
+
+```bash
+brew install -y fnm
+cat >> ~/.zshrc <<'EOF'
+
+# Node（依 .nvmrc / .node-version 自動切換版本）
+eval "$(fnm env --use-on-cd --shell zsh)"
+EOF
+exec zsh
+```
+
+安裝最新的 LTS 並設為預設：
+
+```bash
+fnm install --lts
+fnm default lts-latest
+fnm use lts-latest
+node --version
+```
+
+日後要換到新的 LTS，重跑同一段即可。專案指定的版本尚未安裝時，在該目錄執行 `fnm install`。
+
+#### pnpm
+
+需要 pnpm 時，兩種方式都用以下指令；fnm 的全域套件是跟著 Node 版本走的，換版本後要重裝：
+
+```bash
+npm install -g pnpm
+```
 
 ### Python
 
-Ubuntu 24.04 已內建 `python3`（3.12），搭配 `uv` 就足夠，不需要 `brew install python`——多裝一套只會讓 `python3` 指向哪一個取決於 PATH 順序。
+Ubuntu 24.04 已內建 `python3`（3.12），搭配 `uv` 就足夠，不需要 `brew install python`。
+
+Ubuntu 預設只有 `python3`，直接打 `python` 會找不到指令。安裝官方的 `python-is-python3`，讓 `python` 指向 `python3`：
 
 ```bash
-uv python install 3.13   # 需要其他版本時，uv 會下載獨立的 CPython
-uv init                  # 在專案目錄建立 pyproject.toml
+sudo apt install -y python-is-python3
+python --version
+```
+
+不要改用 `alias python=python3`：alias 只在互動式 shell 有效，腳本、Makefile 與其他程式呼叫 `python` 時仍會找不到。
+
+在專案目錄中：
+
+```bash
+uv init                  # 建立 pyproject.toml
 uv add <package>         # 加入依賴，並自動建立 .venv
+uv run <script.py>       # 用專案的 .venv 執行
+```
+
+需要其他版本時，uv 會下載獨立的 CPython，不影響系統的 `python3`：
+
+```bash
+uv python install 3.13
 ```
 
 不想用專案管理（沒有 `pyproject.toml`）時，改用 `uv venv` 建立 `.venv`，再用 `uv pip install <package>` 安裝。
@@ -375,7 +423,7 @@ docker buildx version
 
 ```bash
 brew doctor
-command -v zsh brew git gh rg fd bat eza fzf zoxide starship fnm node python3 go uv docker code
+command -v zsh brew git gh glab jq starship keychain node python python3 go uv docker code
 git --version
 node --version
 python3 --version
@@ -383,11 +431,11 @@ go version
 docker version
 gh auth status
 ssh -T git@github.com
-date
-locale
 ```
 
-## 14. 選用的 WSL 資源設定
+`command -v` 只會列出找得到的指令，少了哪一個就代表那個沒裝好。用 fnm 安裝 Node 時，再加上 `fnm list` 確認已安裝的版本。
+
+## 14. WSL 資源設定（選用）
 
 Windows 端的 `%UserProfile%\.wslconfig` 可限制所有 WSL 2 發行版使用的 CPU 與記憶體。預設上限是 Windows 記憶體的 50% 與全部邏輯處理器，沒有適合所有電腦的固定值，建議從 Windows 的 **WSL Settings** 依硬體與工作負載調整。手動編輯時，以下數值只是範例：
 
